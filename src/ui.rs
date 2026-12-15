@@ -1,11 +1,151 @@
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Clear, Paragraph},
     Frame,
 };
-use crate::app::App;
+use crate::app::{App, InputMode};
+use crate::layout::{LayoutNode, SplitDirection};
+
+/// Calculates a centered rectangle inside `area`, clamping to area boundaries.
+pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let actual_w = width.min(area.width);
+    let actual_h = height.min(area.height);
+    let x = area.x + (area.width.saturating_sub(actual_w)) / 2;
+    let y = area.y + (area.height.saturating_sub(actual_h)) / 2;
+    Rect::new(x, y, actual_w, actual_h)
+}
+
+/// Recursively renders the layout tree nodes onto the frame.
+pub fn render_node(frame: &mut Frame, node: &LayoutNode, area: Rect, app: &App) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+
+    match node {
+        LayoutNode::Pane(id) => {
+            let is_active = *id == app.active_pane;
+            let pane_title = if let Some(pane) = app.panes.get(id) {
+                pane.title.clone()
+            } else {
+                format!("Pane {id}")
+            };
+
+            let (border_color, title_style) = if is_active {
+                (
+                    Color::Cyan,
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                (
+                    Color::DarkGray,
+                    Style::default().fg(Color::DarkGray),
+                )
+            };
+
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(border_color))
+                .title(Line::from(Span::styled(format!(" {pane_title} "), title_style)));
+
+            frame.render_widget(block, area);
+        }
+        LayoutNode::Split {
+            direction,
+            ratio,
+            left,
+            right,
+        } => {
+            let dir = match direction {
+                SplitDirection::Vertical => Direction::Horizontal,
+                SplitDirection::Horizontal => Direction::Vertical,
+            };
+
+            let clamped_ratio = (*ratio).clamp(1, 99);
+            let chunks = Layout::default()
+                .direction(dir)
+                .constraints([
+                    Constraint::Percentage(clamped_ratio),
+                    Constraint::Percentage(100 - clamped_ratio),
+                ])
+                .split(area);
+
+            render_node(frame, left, chunks[0], app);
+            render_node(frame, right, chunks[1], app);
+        }
+    }
+}
+
+/// Renders the help overlay modal popup centered on screen.
+pub fn render_help_popup(frame: &mut Frame, area: Rect) {
+    let popup_area = centered_rect(56, 15, area);
+    if popup_area.width == 0 || popup_area.height == 0 {
+        return;
+    }
+
+    frame.render_widget(Clear, popup_area);
+
+    let key_style = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+    let desc_style = Style::default().fg(Color::White);
+    let dim_style = Style::default().fg(Color::DarkGray);
+
+    let help_text = vec![
+        Line::from(vec![
+            Span::styled(" Prefix key: ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            Span::styled("Ctrl+B", key_style),
+            Span::styled(" (press then command key)", dim_style),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("   % ", key_style),
+            Span::styled("or", dim_style),
+            Span::styled(" v ", key_style),
+            Span::styled(": Split vertically", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   \" ", key_style),
+            Span::styled("or", dim_style),
+            Span::styled(" s ", key_style),
+            Span::styled(": Split horizontally", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   Arrows  ", key_style),
+            Span::styled(": Focus adjacent pane", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   Tab / o ", key_style),
+            Span::styled(": Cycle next pane", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   x       ", key_style),
+            Span::styled(": Close active pane", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   ?       ", key_style),
+            Span::styled(": Toggle shortcut help", desc_style),
+        ]),
+        Line::from(vec![
+            Span::styled("   q       ", key_style),
+            Span::styled(": Quit RustMux", desc_style),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("   [ Press Esc, ?, or q to dismiss ]", dim_style),
+        ]),
+    ];
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan))
+        .title(Line::from(Span::styled(
+            " RustMux Shortcuts ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        )));
+
+    let popup = Paragraph::new(help_text).block(block);
+    frame.render_widget(popup, popup_area);
+}
 
 pub fn render(frame: &mut Frame, app: &App) {
     // Split vertical: Main content (fills available space) and Status bar (1 line)
@@ -15,34 +155,67 @@ pub fn render(frame: &mut Frame, app: &App) {
     ])
     .split(frame.area());
 
-    // 1. Render the active pane if available
-    let pane_title = if let Some(pane) = app.panes.get(&app.active_pane) {
-        pane.title.clone()
+    // 1. Render layout nodes
+    if let Some(ref root) = app.layout {
+        render_node(frame, root, chunks[0], app);
     } else {
-        "No Active Pane".to_string()
-    };
+        let empty_block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(Color::DarkGray))
+            .title(" No Panes ");
+        frame.render_widget(empty_block, chunks[0]);
+    }
 
-    let pane_block = Block::default()
-        .borders(Borders::ALL)
-        .title(format!(" {pane_title} "));
-    frame.render_widget(pane_block, chunks[0]);
+    // 2. Render status bar (1 line)
+    if chunks[1].height > 0 && chunks[1].width > 0 {
+        let (badge_text, badge_style) = match app.input_mode {
+            InputMode::Normal => (
+                "[NORMAL]",
+                Style::default().fg(Color::Gray),
+            ),
+            InputMode::Prefix => (
+                "[PREFIX]",
+                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ),
+            InputMode::Help => (
+                "[HELP]",
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+        };
 
-    // 2. Render the status bar (rustmux left, pane name right)
-    let left_text = Span::styled(" RustMux ", Style::default().add_modifier(Modifier::BOLD));
-    let right_text = Span::raw(format!("{pane_title} "));
-    let spacer_len = chunks[1].width as usize
-        - left_text.width()
-        - right_text.width();
-    let spacer = " ".repeat(spacer_len.max(0));
+        let brand = Span::styled(" RustMux ", Style::default().add_modifier(Modifier::BOLD));
+        let badge = Span::styled(badge_text, badge_style);
+        let active_info = if app.panes.contains_key(&app.active_pane) {
+            format!("  Active: Pane {} | Total: {}  ", app.active_pane, app.panes.len())
+        } else {
+            format!("  Active: None | Total: {}  ", app.panes.len())
+        };
+        let info = Span::raw(active_info);
+        let help_hint = Span::raw("Ctrl+B ? for help ");
 
-    let status_line = Line::from(vec![
-        left_text,
-        Span::raw(spacer),
-        right_text,
-    ]);
+        let left_width = brand.width() + badge.width() + info.width();
+        let right_width = help_hint.width();
+        let bar_width = chunks[1].width as usize;
 
-    let status_bar = Paragraph::new(status_line)
-        .style(Style::default().bg(Color::DarkGray).fg(Color::White));
+        let spacer_len = bar_width.saturating_sub(left_width + right_width);
+        let spacer = Span::raw(" ".repeat(spacer_len));
 
-    frame.render_widget(status_bar, chunks[1]);
+        let status_line = Line::from(vec![
+            brand,
+            badge,
+            info,
+            spacer,
+            help_hint,
+        ]);
+
+        let status_bar = Paragraph::new(status_line)
+            .style(Style::default().bg(Color::DarkGray).fg(Color::White));
+
+        frame.render_widget(status_bar, chunks[1]);
+    }
+
+    // 3. Render help modal overlay if in Help mode
+    if app.input_mode == InputMode::Help {
+        render_help_popup(frame, frame.area());
+    }
 }
