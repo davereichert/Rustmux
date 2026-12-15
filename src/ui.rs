@@ -1,5 +1,5 @@
 use ratatui::{
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Constraint, Direction, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph},
@@ -15,6 +15,14 @@ pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let x = area.x + (area.width.saturating_sub(actual_w)) / 2;
     let y = area.y + (area.height.saturating_sub(actual_h)) / 2;
     Rect::new(x, y, actual_w, actual_h)
+}
+
+fn convert_vt100_color(color: vt100::Color) -> Option<Color> {
+    match color {
+        vt100::Color::Default => None,
+        vt100::Color::Idx(i) => Some(Color::Indexed(i)),
+        vt100::Color::Rgb(r, g, b) => Some(Color::Rgb(r, g, b)),
+    }
 }
 
 /// Recursively renders the layout tree nodes onto the frame.
@@ -49,7 +57,57 @@ pub fn render_node(frame: &mut Frame, node: &LayoutNode, area: Rect, app: &App) 
                 .border_style(Style::default().fg(border_color))
                 .title(Line::from(Span::styled(format!(" {pane_title} "), title_style)));
 
+            let inner_area = block.inner(area);
             frame.render_widget(block, area);
+
+            if let Some(pane) = app.panes.get(id) {
+                if inner_area.width > 0 && inner_area.height > 0 {
+                    let screen = pane.parser.screen();
+                    let (screen_rows, screen_cols) = screen.size();
+                    let rows = (inner_area.height as usize).min(screen_rows as usize);
+                    let cols = (inner_area.width as usize).min(screen_cols as usize);
+
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            if let Some(cell) = screen.cell(row as u16, col as u16) {
+                                let contents = cell.contents();
+                                if !contents.is_empty() {
+                                    let x = inner_area.x + col as u16;
+                                    let y = inner_area.y + row as u16;
+                                    let mut style = Style::default();
+                                    if let Some(fg) = convert_vt100_color(cell.fgcolor()) {
+                                        style = style.fg(fg);
+                                    }
+                                    if let Some(bg) = convert_vt100_color(cell.bgcolor()) {
+                                        style = style.bg(bg);
+                                    }
+                                    if cell.bold() {
+                                        style = style.add_modifier(Modifier::BOLD);
+                                    }
+                                    if cell.italic() {
+                                        style = style.add_modifier(Modifier::ITALIC);
+                                    }
+                                    if cell.underline() {
+                                        style = style.add_modifier(Modifier::UNDERLINED);
+                                    }
+                                    let span = Span::styled(contents, style);
+                                    frame.render_widget(Paragraph::new(span), Rect::new(x, y, 1, 1));
+                                }
+                            }
+                        }
+                    }
+
+                    if is_active && !screen.hide_cursor() {
+                        let (c_row, c_col) = screen.cursor_position();
+                        if (c_row as u16) < inner_area.height && (c_col as u16) < inner_area.width {
+                            frame.set_cursor_position(Position::new(
+                                inner_area.x + c_col as u16,
+                                inner_area.y + c_row as u16,
+                            ));
+                        }
+                    }
+                }
+            }
         }
         LayoutNode::Split {
             direction,
