@@ -3,6 +3,14 @@ name = "rustmux"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+name = "rustmux"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustmux"
+path = "src/main.rs"
+
 [dependencies]
 crossterm = "0.29.0"
 ratatui = "0.30.2"

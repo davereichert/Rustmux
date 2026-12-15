@@ -1,7 +1,4 @@
-#[path = "../src/layout.rs"]
-mod layout;
-
-use layout::{LayoutNode, NavDirection, SplitDirection};
+use rustmux::layout::{LayoutNode, NavDirection, SplitDirection};
 
 #[test]
 fn test_single_pane_root() {

@@ -1,4 +1,5 @@
 pub struct Pane {
+    #[allow(dead_code)]
     pub id: usize,
     pub title: String,
 }

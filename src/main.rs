@@ -1,11 +1,7 @@
-mod app;
-mod input;
-pub mod layout;
-mod pane;
-mod ui;
-
 use std::io;
-use app::App;
+use rustmux::app::App;
+use rustmux::input;
+use rustmux::ui;
 
 fn main() -> io::Result<()> {
     // Initialize color_eyre for structured panics/errors (already in Cargo.toml)
