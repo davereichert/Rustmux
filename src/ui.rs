@@ -67,6 +67,7 @@ pub fn render_node(frame: &mut Frame, node: &LayoutNode, area: Rect, app: &App) 
                     let rows = (inner_area.height as usize).min(screen_rows as usize);
                     let cols = (inner_area.width as usize).min(screen_cols as usize);
 
+                    let buf = frame.buffer_mut();
                     for row in 0..rows {
                         for col in 0..cols {
                             if let Some(cell) = screen.cell(row as u16, col as u16) {
@@ -74,24 +75,28 @@ pub fn render_node(frame: &mut Frame, node: &LayoutNode, area: Rect, app: &App) 
                                 if !contents.is_empty() {
                                     let x = inner_area.x + col as u16;
                                     let y = inner_area.y + row as u16;
-                                    let mut style = Style::default();
-                                    if let Some(fg) = convert_vt100_color(cell.fgcolor()) {
-                                        style = style.fg(fg);
+                                    if let Some(target_cell) = buf.cell_mut((x, y)) {
+                                        target_cell.set_symbol(&contents);
+                                        if let Some(fg) = convert_vt100_color(cell.fgcolor()) {
+                                            target_cell.set_fg(fg);
+                                        }
+                                        if let Some(bg) = convert_vt100_color(cell.bgcolor()) {
+                                            target_cell.set_bg(bg);
+                                        }
+                                        let mut modifier = Modifier::empty();
+                                        if cell.bold() {
+                                            modifier |= Modifier::BOLD;
+                                        }
+                                        if cell.italic() {
+                                            modifier |= Modifier::ITALIC;
+                                        }
+                                        if cell.underline() {
+                                            modifier |= Modifier::UNDERLINED;
+                                        }
+                                        if !modifier.is_empty() {
+                                            target_cell.set_style(target_cell.style().add_modifier(modifier));
+                                        }
                                     }
-                                    if let Some(bg) = convert_vt100_color(cell.bgcolor()) {
-                                        style = style.bg(bg);
-                                    }
-                                    if cell.bold() {
-                                        style = style.add_modifier(Modifier::BOLD);
-                                    }
-                                    if cell.italic() {
-                                        style = style.add_modifier(Modifier::ITALIC);
-                                    }
-                                    if cell.underline() {
-                                        style = style.add_modifier(Modifier::UNDERLINED);
-                                    }
-                                    let span = Span::styled(contents, style);
-                                    frame.render_widget(Paragraph::new(span), Rect::new(x, y, 1, 1));
                                 }
                             }
                         }
@@ -99,10 +104,10 @@ pub fn render_node(frame: &mut Frame, node: &LayoutNode, area: Rect, app: &App) 
 
                     if is_active && !screen.hide_cursor() {
                         let (c_row, c_col) = screen.cursor_position();
-                        if (c_row as u16) < inner_area.height && (c_col as u16) < inner_area.width {
+                        if c_row < inner_area.height && c_col < inner_area.width {
                             frame.set_cursor_position(Position::new(
-                                inner_area.x + c_col as u16,
-                                inner_area.y + c_row as u16,
+                                inner_area.x + c_col,
+                                inner_area.y + c_row,
                             ));
                         }
                     }
