@@ -1,5 +1,6 @@
 mod app;
 mod input;
+pub mod layout;
 mod pane;
 mod ui;
 
